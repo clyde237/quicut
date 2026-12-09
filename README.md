@@ -1,19 +1,125 @@
 # QuiCut
 
-Éditeur vidéo studio local inspiré de CapCut avec export multi-format (`16:9`, `9:16`, `1:1`, `4:5`) après montage.
+**QuiCut** est un studio de montage vidéo local inspiré de CapCut, conçu avec une architecture **laravel-rust** (MVC en Rust avec `Axum`, `SQLite`, `Tokio`, `FFmpeg`) et une interface **React + TypeScript + Tailwind CSS**.
 
-## Architecture (`laravel-rust` + React)
+Sa particularité principale est de permettre **le montage libre suivi d'un export multi-format** (`16:9`, `9:16`, `1:1`, `4:5`) avec prévisualisation en direct de chaque ratio et recadrage intelligent par clip.
 
-- **Backend (`backend/`)** : Architecture MVC inspirée de Laravel en Rust (`Axum`, `SQLx/SQLite`, `Tokio`, `FFmpeg`/`FFprobe`).
-- **Frontend (`frontend/`)** : SPA `React` + `TypeScript` + `Vite` + `Tailwind CSS` avec prévisualisation Canvas temps réel et timeline multi-pistes.
+---
+
+## Architecture technique
+
+- **Backend (`backend/`) — `laravel-rust`**
+  - Framework web `Axum` structuré en MVC (`models`, `controllers`, `services`, `jobs`, `routes`, `config`).
+  - Base de données locale `SQLite` (`SQLx`) avec sauvegarde automatique des projets, médias et tâches d'export.
+  - Workers asynchrones `Tokio` pilotant `FFmpeg` et `FFprobe` : extraction de métadonnées, génération de miniatures, création de proxies `720p`, calcul des formes d'onde audio et compilation de graphes `filter_complex`.
+  - Serveur `WebSocket` (`/ws`) diffusant en temps réel l'avancement des proxies et des exports.
+- **Frontend (`frontend/`) — `React + TypeScript`**
+  - Interface studio sombre en français divisée en **4 zones** :
+    1. **Panneau gauche** à onglets (*Médias*, *Textes*, *Effets*, *Transitions*)
+    2. **Prévisualisation centrale** (moteur HTML5 Canvas temps réel + sélecteur instantané `16:9` / `9:16` / `1:1` / `4:5`)
+    3. **Inspecteur d'options à droite** (contextuel selon le clip ou la transition sélectionnée)
+    4. **Timeline multi-pistes en bas**
+  - Modèle JSON déclaratif unique (`TimelineProject`) partagé entre le moteur Canvas de prévisualisation et le compilateur FFmpeg d'export, utilisant des coordonnées normalisées (`%`).
+
+---
+
+## Structure du dépôt
+
+```text
+QuiCut/
+├── .env.example
+├── README.md
+├── backend/
+│   ├── Cargo.toml
+│   ├── migrations/001_init.sql
+│   └── src/
+│       ├── main.rs
+│       ├── config.rs
+│       ├── error.rs
+│       ├── routes/mod.rs
+│       └── app/
+│           ├── state.rs
+│           ├── models/          # Project, TimelineProject, MediaAsset, ExportJob
+│           ├── controllers/     # REST API + WebSocket
+│           ├── services/        # StorageService + FFmpeg compiler
+│           └── jobs/            # Workers async (proxies, waveforms, exports)
+└── frontend/
+    └── src/
+        ├── api/client.ts
+        ├── types/timeline.ts
+        ├── store/timelineHelpers.ts
+        ├── engine/previewRenderer.ts
+        └── components/          # ProjectHub, EditorLayout, LeftPanel, PreviewPlayer, InspectorPanel, Timeline, ExportModal
+```
+
+---
+
+## Cahier des fonctionnalités à développer
+
+### 1. Gestion des projets (Accueil)
+- [x] Création d'un projet avec choix du format par défaut (`16:9`, `9:16`, `1:1`, `4:5`) et FPS.
+- [x] Liste des projets récents, ouverture, duplication et suppression.
+- [x] Sauvegarde automatique en continu (`SQLite` + disque local).
+- [ ] Génération d'une miniature dynamique du projet depuis la première frame du montage.
+- [ ] Export/Import d'archive projet (`.quicut.zip` incluant JSON + médias).
+
+### 2. Importation & Bibliothèque de médias
+- [x] Import par glisser-déposer ou sélecteur de fichiers : **vidéos**, **images**, **audios**.
+- [x] Filtrage par type (*Tout*, *Vidéos*, *Images*, *Audios*) et suppression de médias.
+- [x] Extraction automatique via `ffprobe` (durée, dimensions, présence d'audio).
+- [x] Génération de miniatures, de proxies `720p` pour les vidéos lourdes et de waveforms audio.
+- [ ] Support des dossiers / collections de médias par projet.
+- [ ] Pré-écoute / prévisualisation rapide au survol dans la bibliothèque.
+
+### 3. Prévisualisation & Multi-format
+- [x] Lecteur Canvas temps réel synchronisé avec les pistes vidéo, images, overlays, textes et audio.
+- [x] Sélecteur de ratio en direct (`16:9`, `9:16`, `1:1`, `4:5`) pour vérifier le cadrage avant export.
+- [x] Modes de cadrage multi-format par clip :
+  - **Remplir (Crop)** avec point focal `X/Y` ajustable
+  - **Adapter avec fond flouté**
+  - **Adapter avec bandes noires**
+- [ ] Manipulation directe sur le Canvas (glisser-déposer et redimensionnement visuel des textes et overlays à la souris).
+- [ ] Guides d'alignement / zones de sécurité (*Safe Zones* TikTok, Reels, Shorts) superposables dans le lecteur.
+
+### 4. Timeline & Outils de montage
+- [x] Structure multi-pistes façon CapCut : piste principale magnétique + pistes superposables illimitées (*Superpositions*, *Textes*, *Effets*, *Audio*).
+- [x] Zoom / Dézoom progressif et bouton *Ajuster à l'écran*.
+- [x] Outils : **Couper** (*Split* `S`), **Rogner** (*Trim* via poignées gauche/droite), **Effacer** (*Ripple Delete* `Suppr`), **Dupliquer**, **Déplacer** avec aimant (*Snap*).
+- [x] **Vitesse** (`0.25x` à `4.0x`) avec recalcul automatique de durée et préservation audio (`atempo`).
+- [x] **Historique** Annuler / Rétablir (`Ctrl+Z` / `Ctrl+Y`).
+- [x] Mute individuel par piste et affichage des waveforms sur les clips audio.
+- [ ] Glisser-déposer de médias directement depuis le panneau gauche vers une piste précise.
+- [ ] Réordonnancement par glisser-déposer entre clips de la piste principale et déplacement inter-pistes.
+- [ ] Copie/collage de clips et sélection multiple.
+
+### 5. Textes, Effets, Transitions & Audio
+- [x] **Textes** : modèles (Titre, Sous-titre, Badge), contenu multiligne, taille normalisée (`%`), couleur, fond *pill*, ombre, animations d'entrée/sortie (`fade`, `slide_up`, `pop`).
+- [x] **Transitions** entre clips adjacents de la piste principale (`fade`, `fadeblack`, `slideleft`, `slideright`, `slideup`, `wipeleft`, `zoomin`) avec durée réglable.
+- [x] **Effets & Ajustements** : luminosité, contraste, saturation, flou, préréglages (*Noir & Blanc*, *Sépia*, *Vignette*), retournement horizontal et *Ken Burns* sur images.
+- [x] **Audio** : volume (`0%` à `200%`), mute par clip, fondu d'entrée/sortie (*Fade In/Out*) et **détachement de l'audio** d'une vidéo vers une piste audio dédiée.
+- [ ] Polices personnalisées embarquées + rendu pixel-identique texte via rasterisation SVG/PNG à l'export.
+- [ ] Keyframes d'animation (position, échelle, opacité, rotation dans le temps).
+- [ ] Sous-titres automatiques (intégration locale `Whisper`).
+- [ ] Chroma Key (fond vert) et stickers animés.
+
+### 6. Exportation multi-format
+- [x] Fenêtre d'export avec sélection multiple de ratios (`16:9`, `9:16`, `1:1`, `4:5`) en un clic.
+- [x] Choix de la résolution (`720p` / `1080p`) et du framerate (`30` / `60 fps`), encodage `MP4` (`H.264` / `AAC`).
+- [x] Suivi de progression en temps réel par tâche via WebSocket et téléchargement direct.
+- [ ] Export 4K (`2160p`), GIF animé, WebM et extraction audio seule (`MP3`/`WAV`).
+- [ ] Export ZIP groupé lorsqu'on génère plusieurs formats en batch.
+
+---
 
 ## Prérequis
 
-- `rustc` / `cargo`
-- `ffmpeg` et `ffprobe` dans le `PATH`
+- `rustc` / `cargo` (Rust 1.80+)
+- `ffmpeg` et `ffprobe` disponibles dans le `PATH`
 - `node` (v20+) et `npm`
 
-## Lancement en développement
+---
+
+## Installation et lancement
 
 ### 1. Configuration
 
@@ -21,14 +127,16 @@
 cp .env.example .env
 ```
 
-### 2. Backend (`laravel-rust`)
+### 2. Lancer le backend (`laravel-rust`)
 
 ```bash
 cd backend
 cargo run
 ```
 
-### 3. Frontend (`React + Vite`)
+Le serveur démarre sur `http://127.0.0.1:8080` et crée automatiquement la base SQLite et les dossiers dans `storage/`.
+
+### 3. Lancer le frontend (`React + Vite`)
 
 ```bash
 cd frontend
@@ -36,4 +144,16 @@ npm install
 npm run dev
 ```
 
-L'interface est accessible sur `http://localhost:5173` (proxy API/WebSocket vers `http://127.0.0.1:8080`).
+L'interface studio est accessible sur `http://localhost:5173`.
+
+---
+
+## Tests et vérification
+
+```bash
+# Tests unitaires Rust (compilateur FFmpeg, dimensions, atempo)
+cd backend && cargo test
+
+# Vérification TypeScript et build production frontend
+cd frontend && npm run build
+```

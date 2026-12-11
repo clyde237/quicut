@@ -12,7 +12,8 @@ use crate::app::{
         project::TimelineProject,
     },
     services::ffmpeg_service::{
-        compile_export_args, extract_waveform, generate_proxy, MediaSourceInfo,
+        compile_export_args, extract_waveform, generate_proxy, probe_libplacebo,
+        MediaSourceInfo,
     },
     state::AppState,
 };
@@ -204,6 +205,16 @@ async fn run_export(
     let output_abs = state.storage.export_path(&filename);
     let output_rel = format!("exports/{}", filename);
 
+    // Effets ISF : shaders libplacebo générés à la volée, si le GPU suit.
+    let isf_dir = state.storage.root.join("isf");
+    let isf_enabled = probe_libplacebo(&state.config.ffmpeg_bin).await;
+    let isf_path = if isf_enabled {
+        let _ = tokio::fs::create_dir_all(&isf_dir).await;
+        Some(isf_dir.as_path())
+    } else {
+        None
+    };
+
     let (args, total_ms) = compile_export_args(
         timeline,
         &media_map,
@@ -211,6 +222,7 @@ async fn run_export(
         aspect_ratio,
         resolution,
         fps,
+        isf_path,
     )
     .map_err(|e| e.to_string())?;
 

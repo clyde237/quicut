@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -216,6 +217,23 @@ impl Default for FramingSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct IsfEffect {
+    /// Nom du shader ISF (ex. "Vibrance").
+    #[serde(default)]
+    pub name: String,
+    /// Source .fs complète : l'effet est autonome, sans dépendre du catalogue.
+    #[serde(default)]
+    pub source: String,
+    /// Vertex shader compagnon : présent = effet réservé à l'aperçu.
+    #[serde(default)]
+    pub vertex_source: Option<String>,
+    /// Valeurs des paramètres exposés par le shader.
+    #[serde(default)]
+    pub params: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct EffectSettings {
     /// -1.0 to 1.0
     #[serde(default)]
@@ -237,6 +255,9 @@ pub struct EffectSettings {
     pub ken_burns: String,
     #[serde(default)]
     pub flip_horizontal: bool,
+    /// Effet ISF (shader GLSL + paramètres), optionnel.
+    #[serde(default)]
+    pub isf: Option<IsfEffect>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,7 +321,7 @@ pub struct Transition {
     pub id: String,
     pub from_clip_id: String,
     pub to_clip_id: String,
-    /// "fade" | "fadeblack" | "slideleft" | "slideright" | "slideup" | "slidedown" | "wipeleft" | "zoomin"
+    /// Identifiant gl-transitions (ex. "CrossWarp") ou historique ("fade"...)
     pub kind: String,
     pub duration_ms: u64,
 }

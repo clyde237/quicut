@@ -4,6 +4,9 @@ import type {
   TimelineProject,
   Transition,
 } from "../types/timeline";
+import { findGlTransition } from "./glTransitions";
+import { renderGlTransitionFrame } from "./glTransitionRenderer";
+import { renderIsfFrame } from "../isf/isfRenderer";
 
 export function getCanvasLogicalSize(ratio: AspectRatio): { width: number; height: number } {
   switch (ratio) {
@@ -37,21 +40,24 @@ function buildCssFilter(clip: Clip): string {
   return parts.length > 0 ? parts.join(" ") : "none";
 }
 
-function drawVisualSource(
+function drawClipContent(
   ctx: CanvasRenderingContext2D,
   el: HTMLVideoElement | HTMLImageElement,
   clip: Clip,
   canvasW: number,
   canvasH: number,
   playheadMs: number,
-  isOverlay: boolean
+  isOverlay: boolean,
+  applyOpacity: boolean
 ) {
   const srcW = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
   const srcH = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
   if (!srcW || !srcH) return;
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, clip.transform.opacity));
+  if (applyOpacity) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, clip.transform.opacity));
+  }
   ctx.filter = buildCssFilter(clip);
 
   // Ken Burns progress 0..1
@@ -121,6 +127,64 @@ function drawVisualSource(
     }
   }
 
+  ctx.restore();
+}
+
+const isfScratch = document.createElement("canvas");
+
+/**
+ * Dessine un clip en appliquant ses effets. Si un effet ISF est présent, le
+ * contenu est d'abord composé hors écran puis passé au shader GLSL (WebGL2)
+ * avant d'être déposé sur le canvas de prévisualisation.
+ */
+function drawVisualSource(
+  ctx: CanvasRenderingContext2D,
+  el: HTMLVideoElement | HTMLImageElement,
+  clip: Clip,
+  canvasW: number,
+  canvasH: number,
+  playheadMs: number,
+  isOverlay: boolean
+) {
+  const isf = clip.effects.isf;
+  if (!isf) {
+    drawClipContent(ctx, el, clip, canvasW, canvasH, playheadMs, isOverlay, true);
+    return;
+  }
+
+  if (isfScratch.width !== canvasW || isfScratch.height !== canvasH) {
+    isfScratch.width = canvasW;
+    isfScratch.height = canvasH;
+  }
+  const scratchCtx = isfScratch.getContext("2d");
+  if (!scratchCtx) {
+    drawClipContent(ctx, el, clip, canvasW, canvasH, playheadMs, isOverlay, true);
+    return;
+  }
+
+  scratchCtx.setTransform(1, 0, 0, 1, 0, 0);
+  scratchCtx.clearRect(0, 0, canvasW, canvasH);
+  drawClipContent(scratchCtx, el, clip, canvasW, canvasH, playheadMs, isOverlay, false);
+
+  const rendered = renderIsfFrame({
+    name: isf.name,
+    source: isf.source,
+    vertexSource: isf.vertexSource,
+    params: isf.params,
+    input: isfScratch,
+    width: canvasW,
+    height: canvasH,
+    timeSec: Math.max(0, playheadMs - clip.startMs) / 1000,
+  });
+
+  if (!rendered) {
+    drawClipContent(ctx, el, clip, canvasW, canvasH, playheadMs, isOverlay, true);
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, clip.transform.opacity));
+  ctx.drawImage(rendered, 0, 0, canvasW, canvasH);
   ctx.restore();
 }
 
@@ -209,6 +273,94 @@ function drawTextOverlay(
   ctx.restore();
 }
 
+const transitionScratch = {
+  from: document.createElement("canvas"),
+  to: document.createElement("canvas"),
+};
+
+function prepareScratchCanvas(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number
+): CanvasRenderingContext2D | null {
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx?.clearRect(0, 0, width, height);
+  return ctx;
+}
+
+/** Compose les deux images puis applique le shader GLSL (gl-transitions). */
+function drawGlTransitionFrame(
+  ctx: CanvasRenderingContext2D,
+  fromEl: HTMLVideoElement | HTMLImageElement,
+  toEl: HTMLVideoElement | HTMLImageElement,
+  fromClip: Clip,
+  toClip: Clip,
+  tr: Transition,
+  progress: number,
+  w: number,
+  h: number,
+  playheadMs: number
+): boolean {
+  const fromCtx = prepareScratchCanvas(transitionScratch.from, w, h);
+  const toCtx = prepareScratchCanvas(transitionScratch.to, w, h);
+  if (!fromCtx || !toCtx) return false;
+
+  drawVisualSource(fromCtx, fromEl, fromClip, w, h, playheadMs, false);
+  drawVisualSource(toCtx, toEl, toClip, w, h, playheadMs, false);
+
+  return renderGlTransitionFrame({
+    kind: tr.kind,
+    from: transitionScratch.from,
+    to: transitionScratch.to,
+    progress,
+    width: w,
+    height: h,
+    target: ctx,
+  });
+}
+
+/** Transition active au playhead : elle se termine sur la coupe (comme xfade à l'export). */
+export interface ActiveTransition {
+  transition: Transition;
+  fromClip: Clip;
+  toClip: Clip;
+  progress: number;
+}
+
+export function findActiveTransition(
+  timeline: TimelineProject,
+  playheadMs: number
+): ActiveTransition | null {
+  const mainTrack = timeline.tracks.find((t) => t.kind === "mainVideo");
+  if (!mainTrack) return null;
+
+  for (const tr of mainTrack.transitions) {
+    const fromClip = mainTrack.clips.find((c) => c.id === tr.fromClipId);
+    const toClip = mainTrack.clips.find((c) => c.id === tr.toClipId);
+    if (!fromClip || !toClip) continue;
+
+    const boundary = fromClip.startMs + fromClip.durationMs;
+    const start = Math.max(fromClip.startMs, boundary - tr.durationMs);
+    const end = boundary;
+    if (end <= start) continue;
+
+    if (playheadMs >= start && playheadMs < end) {
+      return {
+        transition: tr,
+        fromClip,
+        toClip,
+        progress: (playheadMs - start) / (end - start),
+      };
+    }
+  }
+
+  return null;
+}
+
 function drawTransitionFrame(
   ctx: CanvasRenderingContext2D,
   fromEl: HTMLVideoElement | HTMLImageElement,
@@ -222,6 +374,22 @@ function drawTransitionFrame(
   playheadMs: number
 ) {
   const p = Math.max(0, Math.min(1, progress));
+
+  if (findGlTransition(tr.kind) && drawGlTransitionFrame(
+    ctx,
+    fromEl,
+    toEl,
+    fromClip,
+    toClip,
+    tr,
+    p,
+    w,
+    h,
+    playheadMs
+  )) {
+    return;
+  }
+
   switch (tr.kind) {
     case "fadeblack": {
       if (p < 0.5) {
@@ -309,30 +477,31 @@ export function renderTimelineFrame(
   const mainTrack = timeline.tracks.find((t) => t.kind === "mainVideo");
   if (mainTrack) {
     let renderedTransition = false;
-    for (const tr of mainTrack.transitions) {
-      const fromClip = mainTrack.clips.find((c) => c.id === tr.fromClipId);
-      const toClip = mainTrack.clips.find((c) => c.id === tr.toClipId);
-      if (!fromClip || !toClip) continue;
+    const activeTransition = findActiveTransition(timeline, playheadMs);
 
-      const boundary = fromClip.startMs + fromClip.durationMs;
-      const half = tr.durationMs / 2;
-      const trStart = boundary - half;
-      const trEnd = boundary + half;
-
-      if (playheadMs >= trStart && playheadMs <= trEnd) {
-        const fromEl = fromClip.mediaId ? mediaElements.get(fromClip.mediaId) : undefined;
-        const toEl = toClip.mediaId ? mediaElements.get(toClip.mediaId) : undefined;
-        if (
-          fromEl &&
-          toEl &&
-          !(fromEl instanceof HTMLAudioElement) &&
-          !(toEl instanceof HTMLAudioElement)
-        ) {
-          const p = (playheadMs - trStart) / Math.max(1, tr.durationMs);
-          drawTransitionFrame(ctx, fromEl, toEl, fromClip, toClip, tr, p, w, h, playheadMs);
-          renderedTransition = true;
-          break;
-        }
+    if (activeTransition) {
+      const { transition: tr, fromClip, toClip, progress } = activeTransition;
+      const fromEl = fromClip.mediaId ? mediaElements.get(fromClip.mediaId) : undefined;
+      const toEl = toClip.mediaId ? mediaElements.get(toClip.mediaId) : undefined;
+      if (
+        fromEl &&
+        toEl &&
+        !(fromEl instanceof HTMLAudioElement) &&
+        !(toEl instanceof HTMLAudioElement)
+      ) {
+        drawTransitionFrame(
+          ctx,
+          fromEl,
+          toEl,
+          fromClip,
+          toClip,
+          tr,
+          progress,
+          w,
+          h,
+          playheadMs
+        );
+        renderedTransition = true;
       }
     }
 

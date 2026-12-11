@@ -30,12 +30,27 @@ import { ExportModal } from "./ExportModal";
 import { InspectorPanel } from "./InspectorPanel";
 import { LeftPanel } from "./LeftPanel";
 import { PreviewPlayer } from "./PreviewPlayer";
+import { ResizeHandle } from "./ResizeHandle";
 import { Timeline } from "./Timeline";
 
 interface EditorLayoutProps {
   project: ProjectRecord;
   onBack: () => void;
 }
+
+const DEFAULT_LEFT_WIDTH = 320;
+const DEFAULT_RIGHT_WIDTH = 320;
+const DEFAULT_TIMELINE_HEIGHT = 288;
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
+
+const defaultLeftWidth = () =>
+  clamp(Math.round(window.innerWidth * 0.24), 240, DEFAULT_LEFT_WIDTH);
+const defaultRightWidth = () =>
+  clamp(Math.round(window.innerWidth * 0.24), 240, DEFAULT_RIGHT_WIDTH);
+const defaultTimelineHeight = () =>
+  clamp(Math.round(window.innerHeight * 0.34), 180, DEFAULT_TIMELINE_HEIGHT);
 
 export function EditorLayout({ project, onBack }: EditorLayoutProps) {
   const initialTimeline = useMemo<TimelineProject>(() => {
@@ -67,6 +82,11 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
+
+  // Tailles redimensionnables du studio (glisser les séparateurs, double-clic pour réinitialiser)
+  const [leftWidth, setLeftWidth] = useState(defaultLeftWidth);
+  const [rightWidth, setRightWidth] = useState(defaultRightWidth);
+  const [timelineHeight, setTimelineHeight] = useState(defaultTimelineHeight);
 
   const durationMs = useMemo(() => computeDurationMs(timeline), [timeline]);
   const isFirstRender = useRef(true);
@@ -209,9 +229,14 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
     const main = timeline.tracks.find((t) => t.kind === "mainVideo");
     if (!main || main.clips.length < 2) return [];
     const sorted = [...main.clips].sort((a, b) => a.startMs - b.startMs);
-    const pairs: { fromClip: Clip; toClip: Clip }[] = [];
+    const pairs: { fromClip: Clip; toClip: Clip; transition?: Transition }[] = [];
     for (let i = 0; i < sorted.length - 1; i++) {
-      pairs.push({ fromClip: sorted[i], toClip: sorted[i + 1] });
+      const fromClip = sorted[i];
+      const toClip = sorted[i + 1];
+      const transition = main.transitions.find(
+        (tr) => tr.fromClipId === fromClip.id && tr.toClipId === toClip.id
+      );
+      pairs.push({ fromClip, toClip, transition });
     }
     return pairs;
   }, [timeline]);
@@ -399,6 +424,7 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
       {/* Main 3 Upper Zones */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <LeftPanel
+          width={leftWidth}
           media={media}
           uploading={uploading}
           selectedClip={selectedClip}
@@ -411,6 +437,37 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
           onApplyTransition={(fromId, toId, kind) =>
             commitTimeline((t) => setTransitionBetween(t, fromId, toId, kind, 600))
           }
+          onRemoveTransition={(transitionId) => {
+            commitTimeline((t) => removeTransition(t, transitionId));
+            setSelectedTransitionId(null);
+          }}
+          onApplyIsfEffect={(clipId, effect) =>
+            commitTimeline((t) =>
+              updateClip(t, clipId, (c) => ({
+                ...c,
+                effects: { ...c.effects, isf: effect },
+              }))
+            )
+          }
+          onRemoveIsfEffect={(clipId) =>
+            commitTimeline((t) =>
+              updateClip(t, clipId, (c) => ({
+                ...c,
+                effects: { ...c.effects, isf: null },
+              }))
+            )
+          }
+        />
+
+        <ResizeHandle
+          axis="x"
+          title="Glisser pour redimensionner le panneau médias (double-clic : réinitialiser)"
+          onDelta={(delta) =>
+            setLeftWidth((w) =>
+              clamp(w + delta, 220, Math.min(520, Math.round(window.innerWidth * 0.4)))
+            )
+          }
+          onReset={() => setLeftWidth(defaultLeftWidth())}
         />
 
         <PreviewPlayer
@@ -425,7 +482,19 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
           onSeek={(ms) => setPlayheadMs(Math.max(0, Math.min(durationMs, ms)))}
         />
 
+        <ResizeHandle
+          axis="x"
+          title="Glisser pour redimensionner l'inspecteur (double-clic : réinitialiser)"
+          onDelta={(delta) =>
+            setRightWidth((w) =>
+              clamp(w - delta, 240, Math.min(520, Math.round(window.innerWidth * 0.4)))
+            )
+          }
+          onReset={() => setRightWidth(defaultRightWidth())}
+        />
+
         <InspectorPanel
+          width={rightWidth}
           selectedClip={selectedClip}
           selectedTransition={selectedTransition}
           onUpdateClip={(id, updater) => commitTimeline((t) => updateClip(t, id, updater))}
@@ -449,8 +518,21 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
         />
       </div>
 
+      {/* Séparateur redimensionnable entre la prévisualisation et la timeline */}
+      <ResizeHandle
+        axis="y"
+        title="Glisser pour redimensionner la timeline (double-clic : réinitialiser)"
+        onDelta={(delta) =>
+          setTimelineHeight((h) =>
+            clamp(h - delta, 150, Math.max(240, window.innerHeight - 220))
+          )
+        }
+        onReset={() => setTimelineHeight(defaultTimelineHeight())}
+      />
+
       {/* Bottom Zone: Timeline */}
       <Timeline
+        height={timelineHeight}
         timeline={timeline}
         media={media}
         playheadMs={playheadMs}

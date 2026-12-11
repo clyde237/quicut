@@ -147,6 +147,13 @@ export function ExportModal({
             </div>
           </div>
 
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Les transitions sont prévisualisées avec les shaders GLSL de
+            <span className="text-zinc-300"> gl-transitions</span>. À l'export,
+            FFmpeg utilise la transition <span className="text-zinc-300">xfade</span>{" "}
+            équivalente la plus proche (fondu par défaut si aucune correspondance).
+          </p>
+
           {error && <p className="text-xs text-rose-400">{error}</p>}
 
           <button

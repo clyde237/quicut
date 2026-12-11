@@ -19,8 +19,10 @@ import type {
   TrackKind,
   Transition,
 } from "../types/timeline";
+import { prettifyTransitionName } from "../engine/glTransitions";
 
 interface TimelineProps {
+  height?: number;
   timeline: TimelineProject;
   media: MediaAsset[];
   playheadMs: number;
@@ -44,6 +46,7 @@ interface TimelineProps {
 }
 
 export function Timeline({
+  height,
   timeline,
   media,
   playheadMs,
@@ -188,7 +191,10 @@ export function Timeline({
   };
 
   return (
-    <section className="h-72 shrink-0 bg-[#12121a] border-t border-zinc-800/80 flex flex-col select-none">
+    <section
+      className="h-72 shrink-0 bg-[#12121a] border-t border-zinc-800/80 flex flex-col select-none"
+      style={height !== undefined ? { height } : undefined}
+    >
       {/* Timeline Toolbar */}
       <div className="px-3 py-1.5 border-b border-zinc-800/80 bg-[#151520] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1">
@@ -442,7 +448,7 @@ export function Timeline({
                             ? "bg-cyan-400 text-zinc-950 border-white"
                             : "bg-zinc-900 text-cyan-300 border-cyan-500/60"
                         }`}
-                        title={`Transition : ${tr.kind}`}
+                        title={`Transition : ${prettifyTransitionName(tr.kind)}`}
                       >
                         T
                       </button>

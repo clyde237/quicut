@@ -6,15 +6,11 @@ export type ClipKind = "video" | "image" | "audio" | "text" | "effect";
 
 export type FramingMode = "cover" | "contain_blur" | "contain_black";
 
-export type TransitionKind =
-  | "fade"
-  | "fadeblack"
-  | "slideleft"
-  | "slideright"
-  | "slideup"
-  | "slidedown"
-  | "wipeleft"
-  | "zoomin";
+/**
+ * Nom d'une transition gl-transitions (PascalCase, ex. "CrossWarp", "CircleOpen")
+ * ou ancien identifiant historique ("fade", "slideleft"...).
+ */
+export type TransitionKind = string;
 
 export interface Transform {
   x: number; // 0..1 normalized center X
@@ -30,6 +26,19 @@ export interface FramingSettings {
   focalY: number; // 0..1
 }
 
+export type IsfParamValue = number | boolean | number[];
+
+/** Effet ISF appliqué à un clip (shader + valeurs des paramètres). */
+export interface IsfEffectSettings {
+  /** Nom du shader (ex. « Vibrance »). */
+  name: string;
+  /** Code source .fs complet : rend le projet autonome à l'export. */
+  source: string;
+  /** Vertex shader compagnon (.vs), si le shader en utilise un. */
+  vertexSource?: string | null;
+  params: Record<string, IsfParamValue>;
+}
+
 export interface EffectSettings {
   brightness: number; // -1..1
   contrast: number; // 0..2
@@ -38,6 +47,7 @@ export interface EffectSettings {
   filterPreset: "none" | "grayscale" | "sepia" | "vignette";
   kenBurns: "none" | "zoom_in" | "zoom_out";
   flipHorizontal: boolean;
+  isf?: IsfEffectSettings | null;
 }
 
 export interface AudioSettings {
@@ -192,6 +202,7 @@ export const DEFAULT_EFFECTS: EffectSettings = {
   filterPreset: "none",
   kenBurns: "none",
   flipHorizontal: false,
+  isf: null,
 };
 
 export const DEFAULT_AUDIO: AudioSettings = {

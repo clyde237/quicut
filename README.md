@@ -94,7 +94,7 @@ QuiCut/
 
 ### 5. Textes, Effets, Transitions & Audio
 - [x] **Textes** : modèles (Titre, Sous-titre, Badge), contenu multiligne, taille normalisée (`%`), couleur, fond *pill*, ombre, animations d'entrée/sortie (`fade`, `slide_up`, `pop`).
-- [x] **Transitions** entre clips adjacents de la piste principale (`fade`, `fadeblack`, `slideleft`, `slideright`, `slideup`, `wipeleft`, `zoomin`) avec durée réglable.
+- [x] **Transitions** entre clips adjacents de la piste principale : **482 shaders GLSL** issus de [`gl-transitions`](https://github.com/gl-transitions/gl-transitions), prévisualisés en WebGL avec durée réglable. L'export FFmpeg utilise la transition `xfade` équivalente la plus proche (voir note ci-dessous).
 - [x] **Effets & Ajustements** : luminosité, contraste, saturation, flou, préréglages (*Noir & Blanc*, *Sépia*, *Vignette*), retournement horizontal et *Ken Burns* sur images.
 - [x] **Audio** : volume (`0%` à `200%`), mute par clip, fondu d'entrée/sortie (*Fade In/Out*) et **détachement de l'audio** d'une vidéo vers une piste audio dédiée.
 - [ ] Polices personnalisées embarquées + rendu pixel-identique texte via rasterisation SVG/PNG à l'export.
@@ -145,6 +145,12 @@ npm run dev
 ```
 
 L'interface studio est accessible sur `http://localhost:5173`.
+
+### Transitions GLSL (gl-transitions)
+
+- L'aperçu utilise les **482 transitions** de [`gl-transitions`](https://github.com/gl-transitions/gl-transitions) compilées en WebGL (chunk chargé à la demande).
+- L'export passe par FFmpeg : chaque transition est convertie vers la transition **`xfade`** la plus proche (`CircleOpen` → `circleopen`, `GlitchMemories` → `dissolve`, `Pixelize` → `pixelize`, etc.), avec un repli sur `fade` sans équivalent.
+- Pour un export pixel-identique aux shaders, il faudrait un FFmpeg compilé avec [`ffmpeg-gl-transition`](https://github.com/transitive-bullshit/ffmpeg-gl-transition) (`--enable-filter=gltransition`), non requis par défaut.
 
 ---
 

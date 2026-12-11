@@ -1,12 +1,21 @@
+import { useEffect, useState } from "react";
 import { Sliders, Trash2 } from "lucide-react";
+import {
+  loadGlTransitions,
+  prettifyTransitionName,
+  type GlTransitionMeta,
+} from "../engine/glTransitions";
+import { isfParamDefs, parseIsfHeader } from "../isf/isfLibrary";
 import type {
   Clip,
   FramingMode,
+  IsfParamValue,
   Transition,
   TransitionKind,
 } from "../types/timeline";
 
 interface InspectorPanelProps {
+  width?: number;
   selectedClip: Clip | null;
   selectedTransition: Transition | null;
   onUpdateClip: (clipId: string, updater: (c: Clip) => Clip) => void;
@@ -17,6 +26,7 @@ interface InspectorPanelProps {
 }
 
 export function InspectorPanel({
+  width,
   selectedClip,
   selectedTransition,
   onUpdateClip,
@@ -25,9 +35,30 @@ export function InspectorPanel({
   onUpdateTransition,
   onDeleteTransition,
 }: InspectorPanelProps) {
+  const panelStyle = width !== undefined ? { width } : undefined;
+  const [glTransitions, setGlTransitions] = useState<GlTransitionMeta[] | null>(null);
+
+  useEffect(() => {
+    if (!selectedTransition || glTransitions) return;
+    let cancelled = false;
+    loadGlTransitions()
+      .then((list) => {
+        if (!cancelled) setGlTransitions(list);
+      })
+      .catch(() => {
+        if (!cancelled) setGlTransitions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTransition, glTransitions]);
+
   if (selectedTransition) {
     return (
-      <aside className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-4 overflow-y-auto space-y-4">
+      <aside
+        className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-4 overflow-y-auto space-y-4"
+        style={panelStyle}
+      >
         <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
           <h3 className="text-sm font-semibold">Transition</h3>
           <button
@@ -42,7 +73,11 @@ export function InspectorPanel({
         <div>
           <label className="block text-xs text-zinc-400 mb-1.5">Style</label>
           <select
-            value={selectedTransition.kind}
+            value={
+              glTransitions?.find(
+                (t) => t.name.toLowerCase() === selectedTransition.kind.toLowerCase()
+              )?.name ?? selectedTransition.kind
+            }
             onChange={(e) =>
               onUpdateTransition(
                 selectedTransition.id,
@@ -52,13 +87,24 @@ export function InspectorPanel({
             }
             className="w-full bg-[#0d0d12] border border-zinc-700 rounded-lg px-3 py-2 text-xs"
           >
-            <option value="fade">Fondu enchaîné</option>
-            <option value="fadeblack">Fondu au noir</option>
-            <option value="slideleft">Glissement gauche</option>
-            <option value="slideright">Glissement droite</option>
-            <option value="slideup">Glissement haut</option>
-            <option value="wipeleft">Balayage</option>
-            <option value="zoomin">Zoom avant</option>
+            {glTransitions === null && (
+              <option value={selectedTransition.kind}>
+                {prettifyTransitionName(selectedTransition.kind)}
+              </option>
+            )}
+            {glTransitions?.map((t) => (
+              <option key={t.name} value={t.name}>
+                {prettifyTransitionName(t.name)}
+              </option>
+            ))}
+            {glTransitions !== null &&
+              !glTransitions.some(
+                (t) => t.name.toLowerCase() === selectedTransition.kind.toLowerCase()
+              ) && (
+                <option value={selectedTransition.kind}>
+                  {prettifyTransitionName(selectedTransition.kind)} (classique)
+                </option>
+              )}
           </select>
         </div>
 
@@ -89,7 +135,10 @@ export function InspectorPanel({
 
   if (!selectedClip) {
     return (
-      <aside className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-6 flex flex-col items-center justify-center text-center text-zinc-500">
+      <aside
+        className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-6 flex flex-col items-center justify-center text-center text-zinc-500"
+        style={panelStyle}
+      >
         <Sliders className="w-8 h-8 mb-2 opacity-40" />
         <p className="text-xs">
           Sélectionne un clip ou un texte sur la timeline pour modifier ses options.
@@ -101,7 +150,10 @@ export function InspectorPanel({
   const patch = (updater: (c: Clip) => Clip) => onUpdateClip(selectedClip.id, updater);
 
   return (
-    <aside className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-4 overflow-y-auto space-y-5">
+    <aside
+      className="w-80 shrink-0 bg-[#13131c] border-l border-zinc-800/80 p-4 overflow-y-auto space-y-5"
+      style={panelStyle}
+    >
       <div className="border-b border-zinc-800 pb-3">
         <p className="text-[11px] uppercase tracking-wider text-cyan-400 font-semibold">
           {selectedClip.kind}
@@ -406,6 +458,10 @@ export function InspectorPanel({
               </select>
             </div>
           )}
+
+          {selectedClip.effects.isf && (
+            <IsfEffectControls clip={selectedClip} onUpdate={patch} />
+          )}
         </div>
       )}
 
@@ -521,5 +577,224 @@ export function InspectorPanel({
         </div>
       )}
     </aside>
+  );
+}
+
+function clamp01(value: number) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function rgbToHex(rgb: number[]): string {
+  return `#${[0, 1, 2]
+    .map((i) => Math.round(clamp01(rgb[i] ?? 0) * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+function hexToRgb(hex: string, alpha: number): number[] {
+  const clean = hex.replace("#", "");
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  return [r, g, b, clamp01(alpha)];
+}
+
+/** Contrôles générés à partir des paramètres exposés par un shader ISF. */
+function IsfEffectControls({
+  clip,
+  onUpdate,
+}: {
+  clip: Clip;
+  onUpdate: (updater: (c: Clip) => Clip) => void;
+}) {
+  const isf = clip.effects.isf;
+  if (!isf) return null;
+  const defs = isfParamDefs(parseIsfHeader(isf.source));
+
+  const setParam = (name: string, value: IsfParamValue) =>
+    onUpdate((c) => {
+      if (!c.effects.isf) return c;
+      return {
+        ...c,
+        effects: {
+          ...c.effects,
+          isf: {
+            ...c.effects.isf,
+            params: { ...c.effects.isf.params, [name]: value },
+          },
+        },
+      };
+    });
+
+  const valueOf = (def: (typeof defs)[number]) =>
+    isf.params[def.name] !== undefined ? isf.params[def.name] : def.default;
+
+  return (
+    <div className="border-t border-zinc-800/80 pt-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h5 className="text-[11px] font-semibold text-zinc-300">Effet ISF</h5>
+          <p className="text-[10px] text-cyan-300/90 truncate">{isf.name}</p>
+        </div>
+        <button
+          onClick={() =>
+            onUpdate((c) => ({ ...c, effects: { ...c.effects, isf: null } }))
+          }
+          className="shrink-0 text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer"
+          title="Retirer l'effet ISF"
+        >
+          Retirer
+        </button>
+      </div>
+
+      {defs.length === 0 && (
+        <p className="text-[10px] text-zinc-500">Aucun paramètre exposé.</p>
+      )}
+
+      {defs.map((def) => {
+        const value = valueOf(def);
+
+        if (def.type === "bool") {
+          return (
+            <label
+              key={def.name}
+              className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(value)}
+                onChange={(e) => setParam(def.name, e.target.checked)}
+                className="accent-cyan-400"
+              />
+              <span className="truncate">{def.label}</span>
+            </label>
+          );
+        }
+
+        if (def.type === "color") {
+          const rgba = Array.isArray(value) ? value : [1, 1, 1, 1];
+          return (
+            <div key={def.name} className="space-y-1">
+              <label className="block text-[11px] text-zinc-400">{def.label}</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={rgbToHex(rgba)}
+                  onChange={(e) =>
+                    setParam(def.name, hexToRgb(e.target.value, rgba[3] ?? 1))
+                  }
+                  className="h-7 w-12 rounded bg-transparent cursor-pointer"
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={rgba[3] ?? 1}
+                  onChange={(e) =>
+                    setParam(def.name, [
+                      rgba[0] ?? 0,
+                      rgba[1] ?? 0,
+                      rgba[2] ?? 0,
+                      Number(e.target.value),
+                    ])
+                  }
+                  className="flex-1 accent-cyan-400"
+                  title="Opacité"
+                />
+                <span className="w-8 text-right text-[10px] text-zinc-500">
+                  {Math.round((rgba[3] ?? 1) * 100)}%
+                </span>
+              </div>
+            </div>
+          );
+        }
+
+        if (def.type === "point2D") {
+          const xy = Array.isArray(value) ? value : [0.5, 0.5];
+          return (
+            <div key={def.name} className="space-y-1">
+              <label className="block text-[11px] text-zinc-400">{def.label}</label>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-zinc-500">X</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={xy[0] ?? 0.5}
+                  onChange={(e) =>
+                    setParam(def.name, [Number(e.target.value), xy[1] ?? 0.5])
+                  }
+                  className="flex-1 accent-cyan-400"
+                />
+                <span className="text-[10px] text-zinc-500">Y</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={xy[1] ?? 0.5}
+                  onChange={(e) =>
+                    setParam(def.name, [xy[0] ?? 0.5, Number(e.target.value)])
+                  }
+                  className="flex-1 accent-cyan-400"
+                />
+              </div>
+            </div>
+          );
+        }
+
+        if (def.type === "long") {
+          return (
+            <div key={def.name}>
+              <label className="block text-[11px] text-zinc-400 mb-1">{def.label}</label>
+              {def.values && def.values.length > 0 ? (
+                <select
+                  value={Number(value)}
+                  onChange={(e) => setParam(def.name, Number(e.target.value))}
+                  className="w-full bg-[#0d0d12] border border-zinc-700 rounded-lg px-2 py-1.5 text-xs"
+                >
+                  {def.values.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="number"
+                  step={1}
+                  value={Number(value)}
+                  onChange={(e) => setParam(def.name, Number(e.target.value))}
+                  className="w-full bg-[#0d0d12] border border-zinc-700 rounded-lg px-2 py-1.5 text-xs"
+                />
+              )}
+            </div>
+          );
+        }
+
+        // float (et types inconnus assimilés)
+        const min = def.min ?? 0;
+        const max = def.max ?? 1;
+        const step = Math.max((max - min) / 200, 0.001);
+        return (
+          <div key={def.name}>
+            <div className="flex justify-between text-[11px] text-zinc-400">
+              <span className="truncate">{def.label}</span>
+              <span>{Number(value).toFixed(2)}</span>
+            </div>
+            <input
+              type="range"
+              min={min}
+              max={max}
+              step={step}
+              value={Number(value)}
+              onChange={(e) => setParam(def.name, Number(e.target.value))}
+              className="w-full accent-cyan-400"
+            />
+          </div>
+        );
+      })}
+    </div>
   );
 }

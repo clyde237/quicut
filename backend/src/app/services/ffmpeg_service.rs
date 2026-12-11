@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path, process::Stdio};
+use std::{collections::HashMap, path::Path, process::Stdio, sync::OnceLock};
 use tokio::process::Command;
 
 use crate::{
@@ -8,6 +8,8 @@ use crate::{
     },
     error::{AppError, AppResult},
 };
+
+use super::isf_export::{build_hook_shader, hash_shader};
 
 /// Resolve target (width, height) as even integers for a given aspect ratio and quality preset.
 pub fn resolve_dimensions(aspect_ratio: &str, resolution: &str) -> (u32, u32) {
@@ -45,9 +47,56 @@ pub fn resolve_dimensions(aspect_ratio: &str, resolution: &str) -> (u32, u32) {
     }
 }
 
+static LIBPLACEBO_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// Vérifie une fois que FFmpeg peut exécuter des shaders libplacebo
+/// (nécessite un backend Vulkan fonctionnel). Résultat mis en cache.
+pub async fn probe_libplacebo(ffmpeg_bin: &str) -> bool {
+    if let Some(available) = LIBPLACEBO_AVAILABLE.get() {
+        return *available;
+    }
+
+    let hook_path = std::env::temp_dir().join("quicut_isf_probe.hook");
+    let hook = "//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n";
+
+    let available = if std::fs::write(&hook_path, hook).is_ok() {
+        let filter = format!("libplacebo=custom_shader_path={}", hook_path.display());
+        let status = Command::new(ffmpeg_bin)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=8x8:d=0.05",
+                "-vf",
+                &filter,
+                "-frames:v",
+                "1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .status()
+            .await;
+        matches!(status, Ok(status) if status.success())
+    } else {
+        false
+    };
+
+    if !available {
+        tracing::warn!(
+            "libplacebo/Vulkan indisponible : les effets ISF seront ignorés à l'export"
+        );
+    }
+
+    let _ = LIBPLACEBO_AVAILABLE.set(available);
+    available
+}
+
 /// Inspect media file metadata using ffprobe.
-pub async fn probe_media(ffprobe_bin: &str, path: &Path) -> AppResult<FfprobeMetadata> {
-    let output = Command::new(ffprobe_bin)
+pub async fn probe_media(ffprobe_bin: &str, path: &Path) -> AppResult<FfprobeMetadata> {    let output = Command::new(ffprobe_bin)
         .args([
             "-v",
             "quiet",
@@ -280,6 +329,7 @@ pub fn compile_export_args(
     aspect_ratio: &str,
     resolution: &str,
     fps: u32,
+    isf_dir: Option<&Path>,
 ) -> AppResult<(Vec<String>, u64)> {
     let (out_w, out_h) = resolve_dimensions(aspect_ratio, resolution);
     let total_ms = compute_timeline_duration_ms(timeline);
@@ -344,6 +394,7 @@ pub fn compile_export_args(
                     fps,
                     &lbl,
                     false,
+                    isf_dir,
                 );
                 filter_parts.push(vf);
                 prepared_labels.push((lbl, clip));
@@ -446,7 +497,7 @@ pub fn compile_export_args(
             let next_base = format!("comp_ov_{}", stage_counter);
             stage_counter += 1;
 
-            let vf = build_visual_clip_filter(idx, clip, out_w, out_h, fps, &prep_lbl, true);
+            let vf = build_visual_clip_filter(idx, clip, out_w, out_h, fps, &prep_lbl, true, isf_dir);
             filter_parts.push(vf);
 
             let start_s = clip.start_ms as f64 / 1000.0;
@@ -609,6 +660,7 @@ fn build_visual_clip_filter(
     fps: u32,
     out_label: &str,
     is_overlay: bool,
+    isf_dir: Option<&Path>,
 ) -> String {
     let mut chain = Vec::new();
     let src_start_s = clip.source_start_ms as f64 / 1000.0;
@@ -680,6 +732,42 @@ fn build_visual_clip_filter(
         _ => {}
     }
 
+    // Effet ISF : conversion en shader libplacebo (GPU) si disponible.
+    if let (Some(isf), Some(dir)) = (&fx.isf, isf_dir) {
+        if isf.vertex_source.is_some() {
+            tracing::warn!(
+                shader = %isf.name,
+                "effet ISF avec vertex shader : aperçu uniquement, ignoré à l'export"
+            );
+        } else {
+            match build_hook_shader(&isf.source, &isf.params) {
+                Ok(hook) => {
+                    let filename = format!("{}.hook", hash_shader(&hook));
+                    let path = dir.join(&filename);
+                    if !path.exists() {
+                        if let Err(err) = std::fs::write(&path, &hook) {
+                            tracing::warn!(
+                                "impossible d'écrire le shader ISF '{}': {}",
+                                isf.name,
+                                err
+                            );
+                        }
+                    }
+                    if path.exists() {
+                        let escaped = path
+                            .to_string_lossy()
+                            .replace('\\', "\\\\")
+                            .replace(':', "\\:");
+                        chain.push(format!("libplacebo=custom_shader_path={}", escaped));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!("effet ISF '{}' non exportable : {}", isf.name, err);
+                }
+            }
+        }
+    }
+
     chain.push(format!("fps={}", fps));
     chain.push("format=rgba".to_string());
 
@@ -720,8 +808,9 @@ fn build_audio_clip_filter(input_idx: usize, clip: &Clip, out_label: &str) -> St
     format!("[{}:a]{}[{}]", input_idx, chain.join(","), out_label)
 }
 
-fn map_transition_kind(kind: &str) -> &str {
+fn map_transition_kind(kind: &str) -> &'static str {
     match kind {
+        // Historique : noms déjà compatibles xfade
         "fade" => "fade",
         "fadeblack" => "fadeblack",
         "slideleft" => "slideleft",
@@ -730,7 +819,61 @@ fn map_transition_kind(kind: &str) -> &str {
         "slidedown" => "slidedown",
         "wipeleft" => "wipeleft",
         "zoomin" => "zoomin",
-        _ => "fade",
+
+        // gl-transitions : équivalents xfade les plus proches
+        "Fade" | "FadeColor" | "CrossWarp" | "StaticFade" => "fade",
+        "FadeGrayscale" => "fadegrays",
+        "FlashFade" => "fadewhite",
+        "CircleOpen" | "CircleBurst" | "CirclePacking" => "circleopen",
+        "CircleIris" | "RectangleIris" | "IrisFold" => "circlecrop",
+        "HorizontalOpen" => "horzopen",
+        "HorizontalClose" => "horzclose",
+        "VerticalOpen" => "vertopen",
+        "VerticalClose" => "vertclose",
+        "TopBottom" => "vertopen",
+        "LeftRight" => "horzopen",
+        "Pixelize" | "Hexagonalize" | "Mosaic" => "pixelize",
+        "RadialWipe" | "ClockWipe" | "RadarSweep" | "Pinwheel" | "RingsWipe" => "radial",
+        "DirectionalWipe" | "Directional" | "DirectionalEased" => "wipeleft",
+        "Squeeze" => "squeezeh",
+        "WhipPan" => "smoothleft",
+        "WhipTilt" => "smoothup",
+        "SlideAwayRight" => "slideright",
+        "WindowBlinds" | "InterlaceWipe" | "VhsTracking" => "hlslice",
+        "Curtains" | "CurtainRise" => "coverup",
+        "DefocusBlur" => "hblur",
+        "ZoomWipeLeft" => "wipeleft",
+        "ZoomWipeRight" => "wiperight",
+        "ZoomInCircles" | "SimpleZoom" | "SimpleZoomOut" | "CrossZoom" => "zoomin",
+
+        // Familles : heuristique sur le nom
+        _ => {
+            let lower = kind.to_ascii_lowercase();
+            if lower.contains("dissolve") || lower.contains("glitch") {
+                "dissolve"
+            } else if lower.contains("zoom") {
+                "zoomin"
+            } else if lower.contains("pixel") || lower.contains("hexagon") {
+                "pixelize"
+            } else if lower.contains("blur") {
+                "hblur"
+            } else if lower.contains("wipe") {
+                "wipeleft"
+            } else if lower.contains("slide")
+                || lower.contains("push")
+                || lower.contains("pan")
+            {
+                "slideleft"
+            } else if lower.contains("circle") {
+                "circleopen"
+            } else if lower.contains("iris") {
+                "circlecrop"
+            } else if lower.contains("fold") || lower.contains("burn") {
+                "fadeblack"
+            } else {
+                "fade"
+            }
+        }
     }
 }
 
@@ -756,13 +899,78 @@ mod tests {
     }
 
     #[test]
+    fn test_map_transition_kind() {
+        assert_eq!(map_transition_kind("fade"), "fade");
+        assert_eq!(map_transition_kind("slideleft"), "slideleft");
+        assert_eq!(map_transition_kind("CrossWarp"), "fade");
+        assert_eq!(map_transition_kind("CircleOpen"), "circleopen");
+        assert_eq!(map_transition_kind("HorizontalOpen"), "horzopen");
+        assert_eq!(map_transition_kind("Pixelize"), "pixelize");
+        assert_eq!(map_transition_kind("GlitchMemories"), "dissolve");
+        assert_eq!(map_transition_kind("FilmDissolve"), "dissolve");
+        assert_eq!(map_transition_kind("WhipPan"), "smoothleft");
+        assert_eq!(map_transition_kind("Inconnue"), "fade");
+    }
+
+    #[test]
     fn test_compile_empty_timeline() {
         let tl = TimelineProject::empty("9:16", 30);
         let media = HashMap::new();
         let out = Path::new("/tmp/out.mp4");
-        let (args, total_ms) = compile_export_args(&tl, &media, out, "9:16", "1080p", 30).unwrap();
+        let (args, total_ms) =
+            compile_export_args(&tl, &media, out, "9:16", "1080p", 30, None).unwrap();
         assert_eq!(total_ms, 1000);
         assert!(args.contains(&"-filter_complex".to_string()));
         assert!(args.contains(&"/tmp/out.mp4".to_string()));
+    }
+
+    #[test]
+    fn test_isf_effect_adds_libplacebo_filter() {
+        let clip = Clip {
+            id: "clip-isf".to_string(),
+            kind: ClipKind::Image,
+            name: "ISF".to_string(),
+            media_id: Some("media-1".to_string()),
+            start_ms: 0,
+            duration_ms: 1000,
+            source_start_ms: 0,
+            source_end_ms: 1000,
+            speed: 1.0,
+            transform: Default::default(),
+            framing: Default::default(),
+            effects: crate::app::models::project::EffectSettings {
+                isf: Some(crate::app::models::project::IsfEffect {
+                    name: "Vibrance".to_string(),
+                    source: r#"/*{
+                        "INPUTS": [
+                            { "NAME": "inputImage", "TYPE": "image" },
+                            { "NAME": "vibrance", "TYPE": "float", "DEFAULT": 0.0 }
+                        ]
+                    }*/
+                    void main() {
+                        vec4 c = IMG_THIS_PIXEL(inputImage);
+                        c.rgb += vibrance;
+                        gl_FragColor = c;
+                    }"#
+                    .to_string(),
+                    vertex_source: None,
+                    params: HashMap::new(),
+                }),
+                ..Default::default()
+            },
+            audio: Default::default(),
+            text: None,
+        };
+
+        let dir = std::env::temp_dir().join("quicut-isf-test");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let filter = build_visual_clip_filter(0, &clip, 640, 360, 30, "out", false, Some(&dir));
+        assert!(filter.contains("libplacebo=custom_shader_path="));
+        assert!(filter.contains(".hook"));
+
+        // Sans répertoire ISF (ou sans libplacebo), l'effet est simplement ignoré.
+        let fallback = build_visual_clip_filter(0, &clip, 640, 360, 30, "out", false, None);
+        assert!(!fallback.contains("libplacebo"));
     }
 }

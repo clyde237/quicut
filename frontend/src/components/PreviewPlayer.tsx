@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play, SkipBack, Volume2, VolumeX } from "lucide-react";
 import { storageUrl } from "../api/client";
 import {
+  findActiveTransition,
   getCanvasLogicalSize,
   MediaElementMap,
   renderTimelineFrame,
 } from "../engine/previewRenderer";
+import { loadGlTransitions } from "../engine/glTransitions";
+
 import type { AspectRatio, MediaAsset, TimelineProject } from "../types/timeline";
 
 interface PreviewPlayerProps {
@@ -44,6 +47,23 @@ export function PreviewPlayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elementsRef = useRef<MediaElementMap>(new Map());
   const [muted, setMuted] = useState(false);
+  const [glReady, setGlReady] = useState(false);
+  const [mediaVersion, setMediaVersion] = useState(0);
+  const hasTransitions = timeline.tracks.some((t) => t.transitions.length > 0);
+
+  // Charge la collection gl-transitions uniquement si la timeline en contient.
+  useEffect(() => {
+    if (!hasTransitions) return;
+    let cancelled = false;
+    loadGlTransitions()
+      .then(() => {
+        if (!cancelled) setGlReady(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hasTransitions]);
 
   // Sync HTML media elements for loaded assets
   useEffect(() => {
@@ -63,15 +83,21 @@ export function PreviewPlayer({
       if (!map.has(asset.id)) {
         if (asset.mediaType === "video") {
           const video = document.createElement("video");
-          video.src = src;
+          video.crossOrigin = "anonymous";
           video.preload = "auto";
           video.playsInline = true;
-          video.crossOrigin = "anonymous";
+          video.src = src;
+          video.addEventListener(
+            "loadeddata",
+            () => setMediaVersion((v) => v + 1),
+            { once: true }
+          );
           map.set(asset.id, video);
         } else if (asset.mediaType === "image") {
           const img = new Image();
-          img.src = src;
           img.crossOrigin = "anonymous";
+          img.onload = () => setMediaVersion((v) => v + 1);
+          img.src = src;
           map.set(asset.id, img);
         } else if (asset.mediaType === "audio") {
           const audio = document.createElement("audio");
@@ -97,6 +123,12 @@ export function PreviewPlayer({
     }
 
     const activeMediaIds = new Set<string>();
+    const activeTransition = findActiveTransition(timeline, playheadMs);
+    const transitionClipIds = new Set<string>();
+    if (activeTransition) {
+      transitionClipIds.add(activeTransition.fromClip.id);
+      transitionClipIds.add(activeTransition.toClip.id);
+    }
 
     for (const track of timeline.tracks) {
       for (const clip of track.clips) {
@@ -106,24 +138,26 @@ export function PreviewPlayer({
 
         const isActive =
           playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs;
+        const inTransition = transitionClipIds.has(clip.id);
+        if (!isActive && !inTransition) continue;
 
-        if (isActive) {
-          activeMediaIds.add(clip.mediaId);
-          const relMs = playheadMs - clip.startMs;
-          const targetSec = (clip.sourceStartMs + relMs * clip.speed) / 1000;
+        activeMediaIds.add(clip.mediaId);
+        const relMs = Math.max(0, playheadMs - clip.startMs);
+        const targetSec = (clip.sourceStartMs + relMs * clip.speed) / 1000;
+        const shouldPlay =
+          isPlaying && (isActive || (inTransition && playheadMs >= clip.startMs));
 
-          el.playbackRate = clip.speed;
-          el.muted = muted || track.muted || clip.audio.muted;
-          el.volume = Math.max(0, Math.min(1, clip.audio.volume));
+        el.playbackRate = clip.speed;
+        el.muted = muted || track.muted || clip.audio.muted;
+        el.volume = Math.max(0, Math.min(1, clip.audio.volume));
 
-          if (Math.abs(el.currentTime - targetSec) > (isPlaying ? 0.25 : 0.06)) {
-            el.currentTime = Math.max(0, targetSec);
-          }
-          if (isPlaying && el.paused) {
-            el.play().catch(() => {});
-          } else if (!isPlaying && !el.paused) {
-            el.pause();
-          }
+        if (Math.abs(el.currentTime - targetSec) > (isPlaying ? 0.25 : 0.06)) {
+          el.currentTime = Math.max(0, targetSec);
+        }
+        if (shouldPlay && el.paused) {
+          el.play().catch(() => {});
+        } else if (!shouldPlay && !el.paused) {
+          el.pause();
         }
       }
     }
@@ -135,7 +169,7 @@ export function PreviewPlayer({
     }
 
     renderTimelineFrame(ctx, timeline, elementsRef.current, previewRatio, playheadMs);
-  }, [timeline, previewRatio, playheadMs, isPlaying, muted]);
+  }, [timeline, previewRatio, playheadMs, isPlaying, muted, glReady, mediaVersion]);
 
   const { width, height } = getCanvasLogicalSize(previewRatio);
 

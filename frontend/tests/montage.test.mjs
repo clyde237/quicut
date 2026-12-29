@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { build } from "vite";
+import { build, resolveConfig } from "vite";
 import glTransitions from "gl-transitions";
 
 // Use the same TS bundler as the editor, without writing files or listening on a port.
@@ -140,4 +140,16 @@ test("le contexte est chronologique, sans chemins, formes d’onde, ni sources d
     availableMedia(media),
     availableMedia(media.map((m) => ({ ...m, proxyPath: "private/video", waveformJson: "[]" }))),
   );
+});
+
+test("le proxy garde le port local de l’éditeur pour la connexion ChatGPT", async () => {
+  const config = await resolveConfig({ logLevel: "silent" }, "serve");
+  for (const { proxy } of [config.server, config.preview]) {
+    for (const path of ["/api/assistant/login", "/api/assistant/status", "/api/assistant/chat"]) {
+      const match = Object.keys(proxy).find((prefix) => path.startsWith(prefix));
+      assert.ok(match, path);
+      assert.equal(proxy[match].target, "http://127.0.0.1:8080");
+      assert.equal(proxy[match].changeOrigin, false, path);
+    }
+  }
 });

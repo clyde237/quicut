@@ -10,7 +10,9 @@ import type {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
-    let msg = `Erreur HTTP ${res.status}`;
+    let msg = res.status === 403 && url.startsWith("/api/assistant/")
+      ? "Accès à l’assistant refusé par le serveur local (403). Redémarrez l’interface et ouvrez l’adresse locale affichée par Vite."
+      : `Erreur HTTP ${res.status}`;
     try {
       const data = await res.json();
       if (data?.error) msg = data.error;

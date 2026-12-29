@@ -18,7 +18,7 @@ pub async fn local_only(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request,
     next: Next,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, (StatusCode, Json<Value>)> {
     let headers = request.headers();
     let host = headers
         .get(header::HOST)
@@ -27,9 +27,10 @@ pub async fn local_only(
     let trusted_host = host
         .parse::<axum::http::uri::Authority>()
         .is_ok_and(|authority| {
-            matches!(authority.host(), "localhost" | "127.0.0.1") && !host.contains('@')
+            matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]") && !host.contains('@')
         });
-    // Vite proxies the editor from port 5173. Never expose provider credentials to a remote origin.
+    // Vite forwards the original Host on the assistant routes, even when it
+    // chooses another port. Keep the default direct dev origins for older clients.
     if !peer.ip().is_loopback()
         || !trusted_host
         || (request.uri().path() != "/auth/callback"
@@ -40,9 +41,16 @@ pub async fn local_only(
             o != "http://localhost:5173"
                 && o != "http://127.0.0.1:5173"
                 && o != format!("http://{host}").as_str()
+                && o != format!("https://{host}").as_str()
         })
     {
-        return Err(StatusCode::FORBIDDEN);
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "status": 403,
+                "error": "QuiCut a bloqué cette adresse avant de contacter le fournisseur. Ouvrez l’éditeur sur ce poste via l’adresse locale indiquée par Vite (localhost ou 127.0.0.1). Si elle est déjà locale, redémarrez le serveur de l’interface."
+            })),
+        ));
     }
     let mut response = next.run(request).await;
     response.headers_mut().insert(

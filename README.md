@@ -152,7 +152,7 @@ agy mcp add --type http quicut http://127.0.0.1:8080/api/assistant/mcp
 codex mcp add quicut --url http://127.0.0.1:8080/api/assistant/mcp
 ```
 
-Gardez le serveur local sur `127.0.0.1:8080` et l’interface sur `http://localhost:5173`. Le pont HTTP MCP utilise `quicut_context` (code au premier appel) puis `quicut_edit` (révision courante et actions). L’éditeur valide les actions avant de les appliquer ensemble. Un conflit de révision, une piste verrouillée, un média manquant ou une option inconnue annule tout le lot. Demandez alors à l’agent de relire le projet.
+Gardez le serveur local sur `127.0.0.1:8080` et ouvrez l’adresse locale affichée par Vite. Le pont HTTP MCP utilise `quicut_context` (code au premier appel) puis `quicut_edit` (révision courante et actions). L’éditeur valide les actions avant de les appliquer ensemble. Un conflit de révision, une piste verrouillée, un média manquant ou une option inconnue annule tout le lot. Demandez alors à l’agent de relire le projet.
 
 Le chat intégré envoie les consignes récentes, le nom du projet, les métadonnées des médias, les textes et les réglages au fournisseur choisi. Le pont MCP expose le même résumé de projet au client associé. Les fichiers originaux restent locaux. L’agent se fie aux noms et aux durées. Pour des sous-titres fidèles aux paroles, fournissez le texte et ses repères temporels. Les actions autorisées couvrent l’ajout d’extraits, de superpositions, de pistes son, de textes, de transitions et le réglage des clips. L’agent ne supprime pas les fichiers et ne déclenche aucun export.
 
@@ -166,7 +166,9 @@ npm install
 npm run dev
 ```
 
-L'interface studio est accessible sur `http://localhost:5173`.
+Ouvrez l’adresse locale indiquée par Vite, généralement `http://localhost:5173`. Si le port est occupé, Vite en choisit un autre.
+
+Si **Continuer avec ChatGPT** affiche un refus local (403) avant l’ouverture de la page OpenAI, redémarrez les deux serveurs après la mise à jour. Utilisez le lien local de Vite sur le même poste, par exemple `http://localhost:5174`. Le proxy de l’assistant doit conserver l’en-tête `Host` de l’éditeur pour que QuiCut puisse vérifier l’origine de la demande.
 
 ### Transitions GLSL (gl-transitions)
 

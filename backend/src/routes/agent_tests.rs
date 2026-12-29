@@ -148,3 +148,59 @@ async fn rejects_foreign_origins_and_never_falls_back_to_another_provider() {
         StatusCode::SERVICE_UNAVAILABLE
     );
 }
+
+#[tokio::test]
+async fn chatgpt_login_uses_the_actual_local_editor_port() {
+    let app = router().await;
+    for host in [
+        "localhost:5173",
+        "localhost:5174",
+        "127.0.0.1:4173",
+        "[::1]:5174",
+    ] {
+        let mut request = post("/api/assistant/login", json!({"new_account":false}));
+        let headers = request.headers_mut();
+        headers.insert("host", host.parse().unwrap());
+        headers.insert("origin", format!("http://{host}").parse().unwrap());
+        headers.insert("sec-fetch-site", "same-origin".parse().unwrap());
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{host}");
+        let data = body(response).await;
+        let url = reqwest::Url::parse(data["url"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            url.origin().ascii_serialization(),
+            "https://auth.openai.com"
+        );
+        assert!(url
+            .query_pairs()
+            .any(|(key, value)| key == "redirect_uri"
+                && value == "http://127.0.0.1:8080/auth/callback"));
+    }
+}
+
+#[tokio::test]
+async fn login_refuses_unrelated_origins_before_starting_chatgpt() {
+    let app = router().await;
+    for (host, origin, site) in [
+        ("localhost:5174", "http://localhost:5175", "same-site"),
+        (
+            "localhost:5174",
+            "http://localhost:5174.evil.example",
+            "same-origin",
+        ),
+        ("foreign.example", "http://foreign.example", "same-origin"),
+        ("localhost:5174", "http://localhost:5174", "cross-site"),
+        ("localhost:5174", "null", "same-origin"),
+    ] {
+        let mut req = post("/api/assistant/login", json!({}));
+        req.headers_mut().insert("host", host.parse().unwrap());
+        req.headers_mut().insert("origin", origin.parse().unwrap());
+        req.headers_mut()
+            .insert("sec-fetch-site", site.parse().unwrap());
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let data = body(res).await;
+        assert!(data["error"].as_str().unwrap().contains("QuiCut"));
+        assert!(data.get("url").is_none());
+    }
+}

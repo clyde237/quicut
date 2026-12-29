@@ -1,3 +1,4 @@
+use super::controllers::{agent_bridge::Bridge, chatgpt::Shared};
 use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 
@@ -13,6 +14,9 @@ pub struct AppState {
     pub config: AppConfig,
     pub storage: StorageService,
     pub ws_tx: broadcast::Sender<WsEvent>,
+    pub bridge: Bridge,
+    pub chatgpt: Shared,
+    pub http_client: reqwest::Client,
 }
 
 impl AppState {
@@ -23,6 +27,13 @@ impl AppState {
             config,
             storage,
             ws_tx,
+            bridge: Bridge::default(),
+            chatgpt: Shared::default(),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .expect("Client HTTP"),
         }
     }
 

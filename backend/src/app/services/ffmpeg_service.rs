@@ -292,13 +292,13 @@ fn build_atempo_chain(speed: f64) -> String {
     filters.join(",")
 }
 
-/// Escape text for FFmpeg `drawtext`.
+/// Escape a single-quoted drawtext value at both filter-graph and option level.
+/// Text expansion is disabled separately so user/agent captions stay literal.
 fn escape_drawtext(input: &str) -> String {
     input
         .replace('\\', "\\\\")
         .replace(':', "\\:")
-        .replace('\'', "\\'")
-        .replace('%', "\\%")
+        .replace('\'', r"'\\\''")
 }
 
 /// Compute total timeline duration in milliseconds.
@@ -533,7 +533,7 @@ pub fn compile_export_args(
             let y_expr = format!("(h*{:.4}-text_h/2)", clip.transform.y);
 
             let mut draw = format!(
-                "[{}]drawtext=text='{}':fontsize={}:fontcolor={}:x={}:y={}",
+                "[{}]drawtext=text='{}':expansion=none:fontsize={}:fontcolor={}:x={}:y={}",
                 current_video,
                 escaped,
                 font_px,

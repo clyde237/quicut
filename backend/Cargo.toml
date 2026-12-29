@@ -6,8 +6,11 @@ description = "QuiCut backend powered by a Laravel-inspired Rust MVC architectur
 
 [dependencies]
 axum = { version = "0.7", features = ["multipart", "ws"] }
+base64 = "0.22"
+ring = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
@@ -17,3 +20,6 @@ tower-http = { version = "0.6", features = ["cors", "fs", "limit", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

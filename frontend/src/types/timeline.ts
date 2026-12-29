@@ -142,6 +142,7 @@ export interface MediaAsset {
   hasAudio: boolean;
   sizeBytes: number;
   proxyStatus: "pending" | "processing" | "ready" | "failed";
+  missing?: boolean;
   createdAt: string;
 }
 

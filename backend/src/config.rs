@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 /// Application configuration loaded from `.env` and environment variables.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AppConfig {
     pub app_name: String,
     pub host: String,
@@ -11,6 +11,13 @@ pub struct AppConfig {
     pub ffmpeg_bin: String,
     pub ffprobe_bin: String,
     pub max_upload_mb: usize,
+    pub gemini_api_key: Option<String>,
+    pub gemini_model: String,
+    pub anthropic_api_key: Option<String>,
+    pub anthropic_model: String,
+    pub freemodel_api_key: Option<String>,
+    pub freemodel_base_url: String,
+    pub freemodel_model: String,
 }
 
 impl AppConfig {
@@ -44,6 +51,29 @@ impl AppConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(2048),
+            gemini_api_key: api_key("GEMINI_API_KEY"),
+            gemini_model: std::env::var("GEMINI_MODEL")
+                .unwrap_or_else(|_| "gemini-3.5-flash".into()),
+            anthropic_api_key: api_key("ANTHROPIC_API_KEY"),
+            anthropic_model: std::env::var("ANTHROPIC_MODEL")
+                .unwrap_or_else(|_| "claude-sonnet-4-6".into()),
+            freemodel_api_key: std::env::var("FREEMODEL_API_KEY")
+                .ok()
+                .map(|key| key.trim().to_string())
+                .filter(|key| !key.is_empty()),
+            freemodel_base_url: std::env::var("FREEMODEL_BASE_URL")
+                .unwrap_or_else(|_| "https://freemodel.in/v1".to_string())
+                .trim_end_matches('/')
+                .to_string(),
+            freemodel_model: std::env::var("FREEMODEL_MODEL")
+                .unwrap_or_else(|_| "deepseek-v4.1-flash-1017".to_string()),
         }
     }
+}
+
+fn api_key(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }

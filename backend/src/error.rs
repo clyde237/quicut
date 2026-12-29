@@ -26,6 +26,12 @@ pub enum AppError {
 
     #[error("Erreur interne : {0}")]
     Internal(String),
+
+    #[error("Service indisponible : {0}")]
+    Unavailable(String),
+
+    #[error("Service externe en erreur : {0}")]
+    Upstream(String),
 }
 
 impl IntoResponse for AppError {
@@ -55,6 +61,8 @@ impl IntoResponse for AppError {
                 tracing::error!("Internal error: {}", msg);
                 (StatusCode::INTERNAL_SERVER_ERROR, msg.clone())
             }
+            AppError::Unavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
+            AppError::Upstream(msg) => (StatusCode::BAD_GATEWAY, msg.clone()),
         };
 
         let body = Json(json!({

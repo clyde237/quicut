@@ -136,6 +136,28 @@ cargo run
 
 Le serveur démarre sur `http://127.0.0.1:8080` et crée automatiquement la base SQLite et les dossiers dans `storage/`.
 
+### Montage par agent IA
+
+Ouvrez un projet puis **Assistant IA**. Importez les fichiers dans **Médias** avant de décrire le résultat. Par exemple, « Assemble les trois photos dans leur ordre d’import, quatre secondes chacune. Ajoute un zoom lent, deux fondus de 400 ms et le titre animé “Notre voyage”. Place le son à 20 % pendant douze secondes. »
+
+- **ChatGPT · Forfait** ouvre [la connexion officielle](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) pour une application locale. Autorisez l’utilisation du forfait ou des crédits si le compte est éligible. Le serveur utilise le premier modèle visible proposé au compte. Les jetons restent en mémoire jusqu’à la déconnexion ou l’arrêt du serveur. La base garde uniquement l’identifiant de l’installation, le dernier identifiant client et l’empreinte du sujet vérifié. Une nouvelle connexion est nécessaire après un redémarrage. « Utiliser un autre compte » lance un nouvel enregistrement. [Gérer l’utilisation](https://chatgpt.com/settings/usage).
+- **Claude · API**, **Gemini · API** et **FreeModel · API** utilisent les variables de la section correspondante de `.env.example`. Renseignez la clé et un modèle accessible à votre compte dans `.env`, puis redémarrez le backend. La consommation API est distincte du forfait grand public. Aucun basculement automatique vers un autre fournisseur.
+- **Agent externe · MCP** permet de garder la connexion et la conversation dans le client officiel sur ce poste. Choisissez le client et suivez la commande affichée. Ouvrez un nouveau chat dans ce client, générez le code dans QuiCut puis copiez le message de liaison et complétez la consigne. Ne partagez ce code qu’avec l’agent choisi. La première lecture associe la session MCP à cet onglet. La liaison expire après 30 minutes ou à la fermeture du projet. « Déconnecter l’agent » coupe la liaison immédiatement. Réduire le panneau la laisse active.
+
+Exécutez seulement la commande du client installé ([Claude Code](https://code.claude.com/docs/en/mcp), [Antigravity](https://antigravity.google/docs/mcp/?tab=cli) pour Gemini ou [Codex](https://developers.openai.com/codex/mcp/)). Les droits et quotas dépendent du compte et du client.
+
+```bash
+claude mcp add --transport http quicut http://127.0.0.1:8080/api/assistant/mcp
+agy mcp add --type http quicut http://127.0.0.1:8080/api/assistant/mcp
+codex mcp add quicut --url http://127.0.0.1:8080/api/assistant/mcp
+```
+
+Gardez le serveur local sur `127.0.0.1:8080` et l’interface sur `http://localhost:5173`. Le pont HTTP MCP utilise `quicut_context` (code au premier appel) puis `quicut_edit` (révision courante et actions). L’éditeur valide les actions avant de les appliquer ensemble. Un conflit de révision, une piste verrouillée, un média manquant ou une option inconnue annule tout le lot. Demandez alors à l’agent de relire le projet.
+
+Le chat intégré envoie les consignes récentes, le nom du projet, les métadonnées des médias, les textes et les réglages au fournisseur choisi. Le pont MCP expose le même résumé de projet au client associé. Les fichiers originaux restent locaux. L’agent se fie aux noms et aux durées. Pour des sous-titres fidèles aux paroles, fournissez le texte et ses repères temporels. Les actions autorisées couvrent l’ajout d’extraits, de superpositions, de pistes son, de textes, de transitions et le réglage des clips. L’agent ne supprime pas les fichiers et ne déclenche aucun export.
+
+Dans le chat intégré, décochez **Appliquer le montage automatiquement** pour obtenir des conseils. Chaque montage validé entre dans l’historique et la sauvegarde normale du projet. Utilisez **Annuler le montage** ou **Ctrl+Z** dans l’éditeur pour revenir en arrière.
+
 ### 3. Lancer le frontend (`React + Vite`)
 
 ```bash

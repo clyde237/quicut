@@ -26,6 +26,7 @@ import type {
   TrackKind,
   Transition,
 } from "../types/timeline";
+import { AssistantChat } from "./AssistantChat";
 import { ExportModal } from "./ExportModal";
 import { InspectorPanel } from "./InspectorPanel";
 import { LeftPanel } from "./LeftPanel";
@@ -67,9 +68,9 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
     }
   }, [project]);
 
-  const [timeline, setTimeline] = useState<TimelineProject>(initialTimeline);
-  const [history, setHistory] = useState<TimelineProject[]>([]);
-  const [redoStack, setRedoStack] = useState<TimelineProject[]>([]);
+  const [{ timeline, history, redoStack }, setEditor] = useState({
+    timeline: initialTimeline, history: [] as TimelineProject[], redoStack: [] as TimelineProject[],
+  });
   const [previewRatio, setPreviewRatio] = useState<AspectRatio>(
     project.default_ratio || "16:9"
   );
@@ -172,40 +173,36 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, durationMs]);
 
+  // A batch is a single history entry, even when React replays a state update.
   const commitTimeline = useCallback(
-    (updater: (prev: TimelineProject) => TimelineProject, recordHistory = true) => {
-      setTimeline((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        if (recordHistory) {
-          setHistory((h) => [...h.slice(-39), prev]);
-          setRedoStack([]);
-        }
-        return next;
+    (update: (prev: TimelineProject) => TimelineProject, recordHistory = true) => {
+      setEditor((prev) => {
+        const next = update(prev.timeline);
+        if (next === prev.timeline) return prev;
+        return {
+          timeline: next,
+          history: recordHistory ? [...prev.history.slice(-39), prev.timeline] : prev.history,
+          redoStack: [],
+        };
       });
-    },
-    []
+    }, []
   );
 
   const handleUndo = useCallback(() => {
-    setHistory((h) => {
-      if (h.length === 0) return h;
-      const previous = h[h.length - 1];
-      setRedoStack((r) => [...r, timeline]);
-      setTimeline(previous);
-      return h.slice(0, -1);
-    });
-  }, [timeline]);
+    setEditor((prev) => prev.history.length ? {
+      timeline: prev.history[prev.history.length - 1],
+      history: prev.history.slice(0, -1),
+      redoStack: [...prev.redoStack, prev.timeline],
+    } : prev);
+  }, []);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((r) => {
-      if (r.length === 0) return r;
-      const next = r[r.length - 1];
-      setHistory((h) => [...h, timeline]);
-      setTimeline(next);
-      return r.slice(0, -1);
-    });
-  }, [timeline]);
+    setEditor((prev) => prev.redoStack.length ? {
+      timeline: prev.redoStack[prev.redoStack.length - 1],
+      history: [...prev.history, prev.timeline],
+      redoStack: prev.redoStack.slice(0, -1),
+    } : prev);
+  }, []);
 
   const selectedClip = useMemo<Clip | null>(() => {
     if (!selectedClipId) return null;
@@ -573,6 +570,22 @@ export function EditorLayout({ project, onBack }: EditorLayoutProps) {
         }
         onMoveClip={handleMoveClip}
         onTrimClip={handleTrimClip}
+      />
+
+      <AssistantChat
+        key={project.id}
+        projectName={project.name}
+        timeline={timeline}
+        media={media}
+        playheadMs={playheadMs}
+        onApply={({ timeline: next, first, selected }) => {
+          commitTimeline(() => next);
+          setIsPlaying(false);
+          setSelectedTransitionId(null);
+          setSelectedClipId(selected);
+          setPlayheadMs(first);
+        }}
+        onUndo={handleUndo}
       />
 
       {showExportModal && (

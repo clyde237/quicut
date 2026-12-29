@@ -48,3 +48,11 @@ CREATE TABLE IF NOT EXISTS export_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_media_project ON media_assets(project_id);
 CREATE INDEX IF NOT EXISTS idx_export_project ON export_jobs(project_id);
+
+-- Non-secret installation identifier and last validated registration. No OAuth tokens.
+CREATE TABLE IF NOT EXISTS agent_registration (
+    slot INTEGER PRIMARY KEY CHECK (slot = 1),
+    host TEXT NOT NULL,
+    client TEXT,
+    subject_hash TEXT
+);

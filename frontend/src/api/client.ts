@@ -17,12 +17,38 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore parse error
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   if (res.status === 204) {
     return undefined as T;
   }
   return res.json();
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export type Provider = "chatgpt" | "claude" | "gemini" | "freemodel";
+export interface AgentStatus {
+  account: string | null;
+  model: string | null;
+  pending: boolean;
+  claude: boolean;
+  gemini: boolean;
+  freemodel: boolean;
+  port: number;
+}
+
+export interface AssistantChatMessage {
+  role: "user" | "assistant";
+  content: string;
 }
 
 export const api = {
@@ -81,6 +107,25 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ aspectRatios, resolution, fps }),
+    }),
+
+  agentStatus: () => request<AgentStatus>("/api/assistant/status"),
+  login: (newAccount: boolean) => request<{url: string}>("/api/assistant/login", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ new_account: newAccount }),
+  }),
+  logout: () => request<{revoked: boolean}>("/api/assistant/logout", { method: "POST" }),
+  assistantChat: (input: {
+    messages: AssistantChatMessage[];
+    context: Record<string, unknown>;
+    provider: Provider;
+    instructions: string;
+    edit: boolean;
+  }, signal: AbortSignal) =>
+    request<{ reply: string; actions: unknown[] }>("/api/assistant/chat", {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
     }),
 };
 
